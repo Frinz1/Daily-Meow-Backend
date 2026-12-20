@@ -1,0 +1,44 @@
+name: Daily Meow Backend CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  sql-sanity:
+    name: Supabase SQL Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify SQL migrations and seed delimiters
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          files = sorted(Path("supabase/migrations").glob("*.sql")) + [Path("supabase/seed.sql")]
+          assert files, "No SQL files found!"
+          for f in files:
+              txt = f.read_text(encoding="utf-8")
+              assert txt.count("(") == txt.count(")"), f"Unbalanced parens in {f}"
+              assert txt.count("$$") % 2 == 0, f"Unbalanced $$ in {f}"
+              stripped = re.sub(r"\$\$.*?\$\$", "", txt, flags=re.S)
+              stripped = re.sub(r"--.*?$", "", stripped, flags=re.M)
+              assert stripped.replace("''", "").count("'") % 2 == 0, f"Unbalanced quotes in {f}"
+              print(f"OK: {f} ({len(txt.splitlines())} lines)")
+          PY
